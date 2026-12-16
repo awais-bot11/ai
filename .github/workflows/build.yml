@@ -103,8 +103,8 @@ jobs:
               applicationId = "com.example.jarvis"
               minSdk = 24
               targetSdk = 34
-              versionCode = 2
-              versionName = "2.0"
+              versionCode = 3
+              versionName = "3.0"
             }
 
             compileOptions {
@@ -189,6 +189,7 @@ jobs:
           class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
               private var isRunning = false
               private var tts: TextToSpeech? = null
+              private var ttsReady = false
               private lateinit var statusText: TextView
               private lateinit var powerBtn: Button
 
@@ -217,7 +218,7 @@ jobs:
                   }
 
                   statusText = TextView(this).apply {
-                      text = "Status: OFF\n'Baat suno' bolen ya ON dabayein"
+                      text = "Status: OFF\n'Baat suno' bolen ya TURN ON dabayein"
                       textSize = 17f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -249,7 +250,9 @@ jobs:
                           115
                       ).apply { bottomMargin = 22 }
                       setOnClickListener {
-                          tts?.speak("Ji, main Jarvis hoon. Aasaan aur seedhi baat karein.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
+                          if (ttsReady) {
+                              tts?.speak("Haan bilkul, main Jarvis hoon. Aasaan aur seedhi baat karein.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
+                          }
                       }
                   }
 
@@ -279,6 +282,9 @@ jobs:
               override fun onInit(status: Int) {
                   if (status == TextToSpeech.SUCCESS) {
                       tts?.language = Locale.US
+                      tts?.setSpeechRate(0.95f)
+                      tts?.setPitch(1.03f)
+                      ttsReady = true
                   }
               }
 
@@ -368,6 +374,7 @@ jobs:
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
           import org.json.JSONObject
           import java.io.BufferedReader
           import java.io.InputStreamReader
@@ -380,6 +387,8 @@ jobs:
               private val railwayUrl = "https://jarvis-production-b54986f2.up.railway.app/api/assistant"
               private var speechRecognizer: SpeechRecognizer? = null
               private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var isSpeaking = false
               private var isAwake = false
               private val handler = Handler(Looper.getMainLooper())
 
@@ -388,11 +397,35 @@ jobs:
                   startForegroundNotification()
                   tts = TextToSpeech(this, this)
                   setupRecognizer()
-                  startListening()
               }
 
               override fun onInit(status: Int) {
-                  if (status == TextToSpeech.SUCCESS) tts?.language = Locale.US
+                  if (status == TextToSpeech.SUCCESS) {
+                      tts?.language = Locale.US
+                      tts?.setSpeechRate(0.95f)
+                      tts?.setPitch(1.03f)
+                      tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                          override fun onStart(utteranceId: String?) {
+                              isSpeaking = true
+                              handler.post {
+                                  try { speechRecognizer?.stopListening() } catch (_: Exception) {}
+                              }
+                          }
+
+                          override fun onDone(utteranceId: String?) {
+                              isSpeaking = false
+                              scheduleRestart(600)
+                          }
+
+                          @Deprecated("Deprecated in Java")
+                          override fun onError(utteranceId: String?) {
+                              isSpeaking = false
+                              scheduleRestart(800)
+                          }
+                      })
+                      ttsReady = true
+                      startListening()
+                  }
               }
 
               private fun startForegroundNotification() {
@@ -428,10 +461,13 @@ jobs:
                           override fun onRmsChanged(rmsdB: Float) {}
                           override fun onBufferReceived(buffer: ByteArray?) {}
                           override fun onEndOfSpeech() {}
-                          override fun onError(error: Int) { scheduleRestart(900) }
+                          override fun onError(error: Int) {
+                              if (!isSpeaking) scheduleRestart(900)
+                          }
                           override fun onResults(results: Bundle?) {
+                              if (isSpeaking) return
                               val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
-                              if (spoken.isNotEmpty()) processSpeech(spoken) else scheduleRestart(450)
+                              if (spoken.isNotEmpty()) processSpeech(spoken) else scheduleRestart(500)
                           }
                           override fun onPartialResults(partialResults: Bundle?) {}
                           override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -440,10 +476,12 @@ jobs:
               }
 
               private fun startListening() {
+                  if (isSpeaking) return
                   handler.post {
                       try {
                           val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                               putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                              putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
                               putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                           }
                           speechRecognizer?.startListening(intent)
@@ -454,6 +492,7 @@ jobs:
               }
 
               private fun scheduleRestart(delayMs: Long) {
+                  if (isSpeaking) return
                   handler.removeCallbacksAndMessages(null)
                   handler.postDelayed({ startListening() }, delayMs)
               }
@@ -467,7 +506,7 @@ jobs:
                       lower.contains("hello friend")
 
                   if (!isAwake && !wokeUp) {
-                      scheduleRestart(400)
+                      scheduleRestart(450)
                       return
                   }
                   if (wokeUp) isAwake = true
@@ -477,6 +516,15 @@ jobs:
                       .replace("jarvis", "", ignoreCase = true)
                       .trim()
                       .ifEmpty { text }
+
+                  // Agar user ne sirf "baat suno" kaha aur koi aur baat sath nahi ki
+                  if (wokeUp && cleanedCommand.equals(text, ignoreCase = true) &&
+                      (lower.trim() == "baat suno" || lower.trim() == "jarvis" || lower.trim() == "sunao")) {
+                      handler.post {
+                          speak("Haan bolen, kya kaam hai?")
+                      }
+                      return
+                  }
 
                   Thread {
                       try {
@@ -492,7 +540,7 @@ jobs:
                               put("userSpeech", cleanedCommand)
                               put("rawSpeech", text)
                               put("style", "casual_friendly_short")
-                              put("systemInstruction", "Reply in simple, natural, friendly Roman Urdu or simple English like Siri or Gemini. Keep it clear and helpful. If user asks to open an app or website, return intent open_app and app_url.")
+                              put("systemInstruction", "You are Jarvis, a friendly, natural, and clear voice assistant like Siri or Gemini. Reply in simple Roman Urdu or simple English. Never say 'maaf kijiay mujhe samajhne mein mushkil ho rahi hai dobara bolein'. Always give a helpful, direct, and natural answer. If the user asks to open an app or website, return intent open_app and app_url.")
                           }
                           OutputStreamWriter(conn.outputStream).use { it.write(body.toString()); it.flush() }
                           val code = conn.responseCode
@@ -502,12 +550,17 @@ jobs:
                           conn.disconnect()
 
                           val json = JSONObject(responseStr)
-                          val reply = json.optString("reply", "Ji sun raha hoon, bolen kya karna hai?")
+                          val rawReply = json.optString("reply", "").trim()
+                          val safeReply = if (rawReply.isEmpty() || rawReply.contains("mushkil ho rahi hai", ignoreCase = true)) {
+                              "Haan sun raha hoon, simple words mein batao kya open karna ya poochhna hai?"
+                          } else {
+                              rawReply
+                          }
                           val intentType = json.optString("intent", "chat")
                           val appUrl = json.optString("app_url", "")
 
                           handler.post {
-                              speak(reply)
+                              speak(safeReply)
                               if (intentType == "open_app" && appUrl.isNotEmpty()) {
                                   try {
                                       startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(appUrl)).apply {
@@ -525,8 +578,18 @@ jobs:
               }
 
               private fun speak(text: String) {
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply_id")
-                  scheduleRestart(3500)
+                  if (!ttsReady || tts == null) {
+                      scheduleRestart(1000)
+                      return
+                  }
+                  isSpeaking = true
+                  handler.post {
+                      try { speechRecognizer?.stopListening() } catch (_: Exception) {}
+                  }
+                  val params = Bundle().apply {
+                      putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "jarvis_reply")
+                  }
+                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "jarvis_reply")
               }
 
               override fun onDestroy() {
