@@ -103,8 +103,8 @@ jobs:
               applicationId = "com.example.jarvis"
               minSdk = 24
               targetSdk = 34
-              versionCode = 4
-              versionName = "4.0"
+              versionCode = 6
+              versionName = "6.0"
             }
 
             compileOptions {
@@ -132,17 +132,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-              <queries>
-                  <package android:name="com.whatsapp" />
-                  <package android:name="com.whatsapp.w4b" />
-                  <package android:name="com.google.android.youtube" />
-                  <package android:name="com.google.android.apps.maps" />
-                  <package android:name="com.google.android.gm" />
-                  <package android:name="com.facebook.katana" />
-                  <package android:name="com.instagram.android" />
-                  <package android:name="com.android.chrome" />
-              </queries>
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
               <application
                   android:allowBackup="true"
@@ -229,7 +219,7 @@ jobs:
                   }
 
                   statusText = TextView(this).apply {
-                      text = "Status: OFF\n'Baat suno' bolen ya TURN ON dabayein"
+                      text = "Status: OFF\nPehli baar 'Baat suno' bolein, phir direct baat karein"
                       textSize = 17f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -262,7 +252,7 @@ jobs:
                       ).apply { bottomMargin = 22 }
                       setOnClickListener {
                           if (ttsReady) {
-                              tts?.speak("Haan bilkul, main Jarvis hoon. Aasaan aur seedhi baat karein.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
+                              tts?.speak("Haan bilkul, main Jarvis hoon. Pehli baar baat suno bolein, us ke baad direct bolen.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
                           }
                       }
                   }
@@ -324,7 +314,7 @@ jobs:
                   powerBtn.text = "TURN OFF"
                   powerBtn.setBackgroundColor(Color.parseColor("#EF476F"))
                   powerBtn.setTextColor(Color.WHITE)
-                  statusText.text = "Status: ON (Listening)\n'Baat suno' bol kar command dein"
+                  statusText.text = "Status: ON\nPehli baar 'Baat suno' bolein, phir direct command dein"
               }
 
               private fun stopAssistant() {
@@ -375,6 +365,7 @@ jobs:
           import android.app.NotificationManager
           import android.app.Service
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
@@ -448,14 +439,14 @@ jobs:
                   val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       Notification.Builder(this, channelId)
                           .setContentTitle("Jarvis Active")
-                          .setContentText("'Baat suno' bol kar baat karein")
+                          .setContentText("Pehli baar 'Baat suno', phir direct baat karein")
                           .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   } else {
                       @Suppress("DEPRECATION")
                       Notification.Builder(this)
                           .setContentTitle("Jarvis Active")
-                          .setContentText("'Baat suno' bol kar baat karein")
+                          .setContentText("Pehli baar 'Baat suno', phir direct baat karein")
                           .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   }
@@ -508,36 +499,78 @@ jobs:
                   handler.postDelayed({ startListening() }, delayMs)
               }
 
-              private fun openTargetApp(commandText: String, fallbackUrl: String) {
-                  val lower = commandText.lowercase(Locale.ROOT) + " " + fallbackUrl.lowercase(Locale.ROOT)
-                  val candidates = when {
-                      lower.contains("whatsapp") || lower.contains("wa.me") ->
-                          listOf("com.whatsapp", "com.whatsapp.w4b")
-                      lower.contains("youtube") || lower.contains("youtu.be") ->
-                          listOf("com.google.android.youtube")
-                      lower.contains("maps") || lower.contains("map") ->
-                          listOf("com.google.android.apps.maps")
-                      lower.contains("gmail") || lower.contains("mail.google.com") ->
-                          listOf("com.google.android.gm")
-                      lower.contains("facebook") ->
-                          listOf("com.facebook.katana")
-                      lower.contains("instagram") ->
-                          listOf("com.instagram.android")
-                      lower.contains("chrome") || lower.contains("google") ->
-                          listOf("com.android.chrome")
-                      else -> emptyList()
+              private fun extractAppQuery(target: String, commandText: String): String {
+                  val source = if (target.isNotBlank()) target else commandText
+                  var cleaned = source.lowercase(Locale.ROOT)
+                  val removeWords = listOf(
+                      "baat suno", "jarvis", "please", "yr", "yaar", "mujhe", "mjhe",
+                      "open kar do", "open kr do", "open karo", "open krna", "open",
+                      "khol do", "kholo", "kholna", "khol",
+                      "chala do", "chalao", "launch", "app", "pe jaana hai", "par jaana hai", "dekhte hain"
+                  )
+                  for (w in removeWords) {
+                      cleaned = cleaned.replace(w, " ")
+                  }
+                  return cleaned.replace(Regex("\\s+"), " ").trim()
+              }
+
+              private fun findAndLaunchInstalledApp(query: String): Boolean {
+                  if (query.isEmpty()) return false
+                  val pm = packageManager
+                  val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                      addCategory(Intent.CATEGORY_LAUNCHER)
+                  }
+                  val resolveList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
+                  } else {
+                      @Suppress("DEPRECATION")
+                      pm.queryIntentActivities(mainIntent, 0)
                   }
 
-                  for (pkg in candidates) {
-                      try {
-                          val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
-                          if (launchIntent != null) {
-                              launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                              startActivity(launchIntent)
-                              return
+                  val q = query.lowercase(Locale.ROOT)
+                  val qCompact = q.replace(" ", "")
+
+                  data class AppCandidate(val label: String, val pkg: String, val score: Int)
+                  val matches = mutableListOf<AppCandidate>()
+
+                  for (info in resolveList) {
+                      val label = info.loadLabel(pm)?.toString()?.trim() ?: continue
+                      val pkg = info.activityInfo?.packageName ?: continue
+                      val labelLower = label.lowercase(Locale.ROOT)
+                      val labelCompact = labelLower.replace(" ", "")
+                      val pkgLower = pkg.lowercase(Locale.ROOT)
+
+                      var score = 0
+                      if (labelLower == q || labelCompact == qCompact) {
+                          score = 100
+                      } else if (labelLower.startsWith(q) || labelCompact.startsWith(qCompact)) {
+                          score = 80
+                      } else if (labelLower.contains(q) || labelCompact.contains(qCompact) || pkgLower.contains(qCompact)) {
+                          score = 60
+                      } else {
+                          val qWords = q.split(" ").filter { it.length >= 2 }
+                          if (qWords.isNotEmpty() && qWords.all { labelLower.contains(it) || pkgLower.contains(it) }) {
+                              score = 45
                           }
-                      } catch (_: Exception) {}
+                      }
+
+                      if (score > 0) {
+                          matches.add(AppCandidate(label, pkg, score))
+                      }
                   }
+
+                  val best = matches.maxByOrNull { it.score } ?: return false
+                  val launchIntent = pm.getLaunchIntentForPackage(best.pkg) ?: return false
+                  launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  startActivity(launchIntent)
+                  return true
+              }
+
+              private fun handleOpenCommand(appTarget: String, commandText: String, fallbackUrl: String) {
+                  val query = extractAppQuery(appTarget, commandText)
+                  if (findAndLaunchInstalledApp(query)) return
+                  if (appTarget.isNotBlank() && findAndLaunchInstalledApp(appTarget)) return
+                  if (findAndLaunchInstalledApp(commandText)) return
 
                   if (fallbackUrl.isNotEmpty()) {
                       try {
@@ -549,18 +582,30 @@ jobs:
               }
 
               private fun processSpeech(text: String) {
-                  val lower = text.lowercase(Locale.ROOT)
-                  val wokeUp = lower.contains("baat suno") ||
+                  val lower = text.lowercase(Locale.ROOT).trim()
+                  val isWakeWord = lower.contains("baat suno") ||
                       lower.contains("sunao") ||
                       lower.contains("jarvis") ||
                       lower.contains("salam") ||
+                      lower.contains("assalam") ||
                       lower.contains("hello friend")
 
-                  if (!isAwake && !wokeUp) {
+                  val wantsSleep = lower == "so jao" || lower == "bas karo" || lower == "band ho jao" || lower == "sleep"
+
+                  if (!isAwake && !isWakeWord) {
                       scheduleRestart(450)
                       return
                   }
-                  if (wokeUp) isAwake = true
+
+                  if (wantsSleep) {
+                      isAwake = false
+                      handler.post {
+                          speak("Theek hai, jab zaroorat ho to 'Baat suno' bol dena.")
+                      }
+                      return
+                  }
+
+                  isAwake = true
 
                   val cleanedCommand = text
                       .replace("baat suno", "", ignoreCase = true)
@@ -568,10 +613,9 @@ jobs:
                       .trim()
                       .ifEmpty { text }
 
-                  if (wokeUp && cleanedCommand.equals(text, ignoreCase = true) &&
-                      (lower.trim() == "baat suno" || lower.trim() == "jarvis" || lower.trim() == "sunao")) {
+                  if (isWakeWord && (lower == "baat suno" || lower == "jarvis" || lower == "sunao" || lower == "salam" || lower == "hello friend")) {
                       handler.post {
-                          speak("Haan bolen, kya kaam hai?")
+                          speak("Haan bolen, kya karna hai?")
                       }
                       return
                   }
@@ -590,7 +634,7 @@ jobs:
                               put("userSpeech", cleanedCommand)
                               put("rawSpeech", text)
                               put("style", "casual_friendly_short")
-                              put("systemInstruction", "You are Jarvis, a friendly, natural, and clear voice assistant like Siri or Gemini. Reply in simple Roman Urdu or simple English. Never say 'maaf kijiay mujhe samajhne mein mushkil ho rahi hai dobara bolein'. Always give a helpful, direct, and natural answer. If the user asks to open an app or website, return intent open_app and app_url.")
+                              put("systemInstruction", "You are Jarvis, a smart, friendly voice assistant like Siri or Gemini. Understand casual, indirect, or varied phrasing in Roman Urdu or simple English (e.g., if user wants to open an app or do something that requires an app like YouTube, WhatsApp, Camera, Maps, etc., set intent to 'open_app' and put the app name in 'app_target'). Keep replies natural, short, and varied.")
                           }
                           OutputStreamWriter(conn.outputStream).use { it.write(body.toString()); it.flush() }
                           val code = conn.responseCode
@@ -602,17 +646,18 @@ jobs:
                           val json = JSONObject(responseStr)
                           val rawReply = json.optString("reply", "").trim()
                           val safeReply = if (rawReply.isEmpty() || rawReply.contains("mushkil ho rahi hai", ignoreCase = true)) {
-                              "Haan sun raha hoon, simple words mein batao kya open karna ya poochhna hai?"
+                              "Haan sun raha hoon, simple words mein batao kya karna hai?"
                           } else {
                               rawReply
                           }
                           val intentType = json.optString("intent", "chat")
+                          val appTarget = json.optString("app_target", "")
                           val appUrl = json.optString("app_url", "")
 
                           handler.post {
                               speak(safeReply)
-                              if (intentType == "open_app" || appUrl.isNotEmpty()) {
-                                  openTargetApp(cleanedCommand, appUrl)
+                              if (intentType == "open_app" || appTarget.isNotEmpty() || appUrl.isNotEmpty()) {
+                                  handleOpenCommand(appTarget, cleanedCommand, appUrl)
                               }
                           }
                       } catch (_: Exception) {
