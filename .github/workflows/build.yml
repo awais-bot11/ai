@@ -103,8 +103,8 @@ jobs:
               applicationId = "com.example.jarvis"
               minSdk = 24
               targetSdk = 34
-              versionCode = 3
-              versionName = "3.0"
+              versionCode = 4
+              versionName = "4.0"
             }
 
             compileOptions {
@@ -132,6 +132,17 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <queries>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+                  <package android:name="com.google.android.youtube" />
+                  <package android:name="com.google.android.apps.maps" />
+                  <package android:name="com.google.android.gm" />
+                  <package android:name="com.facebook.katana" />
+                  <package android:name="com.instagram.android" />
+                  <package android:name="com.android.chrome" />
+              </queries>
 
               <application
                   android:allowBackup="true"
@@ -497,6 +508,46 @@ jobs:
                   handler.postDelayed({ startListening() }, delayMs)
               }
 
+              private fun openTargetApp(commandText: String, fallbackUrl: String) {
+                  val lower = commandText.lowercase(Locale.ROOT) + " " + fallbackUrl.lowercase(Locale.ROOT)
+                  val candidates = when {
+                      lower.contains("whatsapp") || lower.contains("wa.me") ->
+                          listOf("com.whatsapp", "com.whatsapp.w4b")
+                      lower.contains("youtube") || lower.contains("youtu.be") ->
+                          listOf("com.google.android.youtube")
+                      lower.contains("maps") || lower.contains("map") ->
+                          listOf("com.google.android.apps.maps")
+                      lower.contains("gmail") || lower.contains("mail.google.com") ->
+                          listOf("com.google.android.gm")
+                      lower.contains("facebook") ->
+                          listOf("com.facebook.katana")
+                      lower.contains("instagram") ->
+                          listOf("com.instagram.android")
+                      lower.contains("chrome") || lower.contains("google") ->
+                          listOf("com.android.chrome")
+                      else -> emptyList()
+                  }
+
+                  for (pkg in candidates) {
+                      try {
+                          val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                          if (launchIntent != null) {
+                              launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                              startActivity(launchIntent)
+                              return
+                          }
+                      } catch (_: Exception) {}
+                  }
+
+                  if (fallbackUrl.isNotEmpty()) {
+                      try {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          })
+                      } catch (_: Exception) {}
+                  }
+              }
+
               private fun processSpeech(text: String) {
                   val lower = text.lowercase(Locale.ROOT)
                   val wokeUp = lower.contains("baat suno") ||
@@ -517,7 +568,6 @@ jobs:
                       .trim()
                       .ifEmpty { text }
 
-                  // Agar user ne sirf "baat suno" kaha aur koi aur baat sath nahi ki
                   if (wokeUp && cleanedCommand.equals(text, ignoreCase = true) &&
                       (lower.trim() == "baat suno" || lower.trim() == "jarvis" || lower.trim() == "sunao")) {
                       handler.post {
@@ -561,12 +611,8 @@ jobs:
 
                           handler.post {
                               speak(safeReply)
-                              if (intentType == "open_app" && appUrl.isNotEmpty()) {
-                                  try {
-                                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(appUrl)).apply {
-                                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                      })
-                                  } catch (_: Exception) {}
+                              if (intentType == "open_app" || appUrl.isNotEmpty()) {
+                                  openTargetApp(cleanedCommand, appUrl)
                               }
                           }
                       } catch (_: Exception) {
