@@ -245,7 +245,7 @@ jobs:
           import java.util.Locale
 
           class AssistantService : Service(), TextToSpeech.OnInitListener {
-              private val railwayUrl = "https://YOUR_RAILWAY_URL/api/assistant"
+              private val railwayUrl = "https://jarvis-production-b54986f2.up.railway.app/api/assistant"
               private var speechRecognizer: SpeechRecognizer? = null
               private var tts: TextToSpeech? = null
               private var isAwake = false
@@ -397,3 +397,4 @@ jobs:
         with:
           name: My-AI-App-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          
