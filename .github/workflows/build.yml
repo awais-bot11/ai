@@ -15,7 +15,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK, Gradle 8.5 & Project
+      - name: Setup Android SDK, Gradle 8.5 & Jarvis Project
         run: |
           mkdir -p $HOME/android-sdk/cmdline-tools
           curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
@@ -25,7 +25,6 @@ jobs:
 
           curl -sSL https://services.gradle.org/distributions/gradle-8.5-bin.zip -o gradle-8.5.zip
           unzip -q gradle-8.5.zip -d $HOME/gradle
-          export GRADLE_HOME=$HOME/gradle/gradle-8.5
 
           echo "sdk.dir=$HOME/android-sdk" > local.properties
 
@@ -44,7 +43,7 @@ jobs:
               mavenCentral()
             }
           }
-          rootProject.name = "MyAIApp"
+          rootProject.name = "Jarvis"
           include(":app")
           EOF
 
@@ -60,7 +59,37 @@ jobs:
           }
           EOF
 
-          mkdir -p app/src/main/kotlin/com/example/myaiapp
+          mkdir -p app/src/main/kotlin/com/example/jarvis
+          mkdir -p app/src/main/res/drawable
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_jarvis_logo.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0B132B"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#1C2541"
+                  android:pathData="M54,14A40,40 0 1,0 94,54A40,40 0 0,0 54,14z" />
+              <path
+                  android:strokeColor="#00E5FF"
+                  android:strokeWidth="4"
+                  android:fillColor="#00000000"
+                  android:pathData="M54,22A32,32 0 1,0 86,54A32,32 0 0,0 54,22z" />
+              <path
+                  android:fillColor="#00E5FF"
+                  android:pathData="M54,36L68,54L54,72L40,54Z" />
+              <circle
+                  android:cx="54"
+                  android:cy="54"
+                  android:r="7"
+                  android:fillColor="#FFFFFF" />
+          </vector>
+          EOF
 
           cat << 'EOF' > app/build.gradle.kts
           plugins {
@@ -69,15 +98,15 @@ jobs:
           }
 
           android {
-            namespace = "com.example.myaiapp"
+            namespace = "com.example.jarvis"
             compileSdk = 34
 
             defaultConfig {
-              applicationId = "com.example.myaiapp"
+              applicationId = "com.example.jarvis"
               minSdk = 24
               targetSdk = 34
-              versionCode = 1
-              versionName = "1.0"
+              versionCode = 2
+              versionName = "2.0"
             }
 
             compileOptions {
@@ -108,7 +137,9 @@ jobs:
 
               <application
                   android:allowBackup="true"
-                  android:label="My AI App"
+                  android:icon="@drawable/ic_jarvis_logo"
+                  android:roundIcon="@drawable/ic_jarvis_logo"
+                  android:label="Jarvis"
                   android:supportsRtl="true"
                   android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
                   <activity
@@ -136,41 +167,121 @@ jobs:
           </manifest>
           EOF
 
-          cat << 'EOF' > app/src/main/kotlin/com/example/myaiapp/MainActivity.kt
-          package com.example.myaiapp
+          cat << 'EOF' > app/src/main/kotlin/com/example/jarvis/MainActivity.kt
+          package com.example.jarvis
 
           import android.Manifest
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.net.Uri
           import android.os.Build
           import android.os.Bundle
+          import android.speech.tts.TextToSpeech
+          import android.view.Gravity
           import android.widget.Button
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.TextView
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
+          import java.util.Locale
 
-          class MainActivity : AppCompatActivity() {
+          class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+              private var isRunning = false
+              private var tts: TextToSpeech? = null
+              private lateinit var statusText: TextView
+              private lateinit var powerBtn: Button
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val statusText = TextView(this).apply {
-                      text = "My AI App\n\nMic permission dein aur Start dabayein. 'Salam' ya 'Hello Friend' bolein."
-                      textSize = 18f
-                      setPadding(30, 100, 30, 40)
-                  }
-                  val startBtn = Button(this).apply {
-                      text = "Start Background Assistant"
-                      setOnClickListener { checkPermissionsAndStart() }
-                  }
-                  val layout = LinearLayout(this).apply {
+                  tts = TextToSpeech(this, this)
+
+                  val root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(30, 40, 30, 30)
-                      addView(statusText)
-                      addView(startBtn)
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setBackgroundColor(Color.parseColor("#0B132B"))
+                      setPadding(45, 70, 45, 50)
                   }
-                  setContentView(layout)
-                  checkPermissionsAndStart()
+
+                  val logoView = ImageView(this).apply {
+                      setImageResource(R.drawable.ic_jarvis_logo)
+                      layoutParams = LinearLayout.LayoutParams(240, 240)
+                  }
+
+                  val titleView = TextView(this).apply {
+                      text = "JARVIS"
+                      textSize = 28f
+                      setTextColor(Color.parseColor("#00E5FF"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 20, 0, 10)
+                  }
+
+                  statusText = TextView(this).apply {
+                      text = "Status: OFF\n'Baat suno' bolen ya ON dabayein"
+                      textSize = 17f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 10, 0, 35)
+                  }
+
+                  powerBtn = Button(this).apply {
+                      text = "TURN ON"
+                      setBackgroundColor(Color.parseColor("#00B4D8"))
+                      setTextColor(Color.BLACK)
+                      textSize = 17f
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          130
+                      ).apply { bottomMargin = 22 }
+                      setOnClickListener {
+                          if (!isRunning) checkPermissionsAndStart()
+                          else stopAssistant()
+                      }
+                  }
+
+                  val testVoiceBtn = Button(this).apply {
+                      text = "TEST VOICE"
+                      setBackgroundColor(Color.parseColor("#1C2541"))
+                      setTextColor(Color.parseColor("#00E5FF"))
+                      textSize = 15f
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          115
+                      ).apply { bottomMargin = 22 }
+                      setOnClickListener {
+                          tts?.speak("Ji, main Jarvis hoon. Aasaan aur seedhi baat karein.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
+                      }
+                  }
+
+                  val openLinkBtn = Button(this).apply {
+                      text = "OPEN JARVIS WEB"
+                      setBackgroundColor(Color.parseColor("#1C2541"))
+                      setTextColor(Color.WHITE)
+                      textSize = 15f
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          115
+                      )
+                      setOnClickListener {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://jarvis-production-b54986f2.up.railway.app/")))
+                      }
+                  }
+
+                  root.addView(logoView)
+                  root.addView(titleView)
+                  root.addView(statusText)
+                  root.addView(powerBtn)
+                  root.addView(testVoiceBtn)
+                  root.addView(openLinkBtn)
+                  setContentView(root)
+              }
+
+              override fun onInit(status: Int) {
+                  if (status == TextToSpeech.SUCCESS) {
+                      tts?.language = Locale.US
+                  }
               }
 
               private fun checkPermissionsAndStart() {
@@ -186,21 +297,44 @@ jobs:
                   if (needed.isNotEmpty()) {
                       ActivityCompat.requestPermissions(this, needed.toTypedArray(), 200)
                   } else {
-                      val intent = Intent(this, AssistantService::class.java)
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
-                      else startService(intent)
+                      startAssistant()
                   }
+              }
+
+              private fun startAssistant() {
+                  val intent = Intent(this, AssistantService::class.java)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+                  else startService(intent)
+                  isRunning = true
+                  powerBtn.text = "TURN OFF"
+                  powerBtn.setBackgroundColor(Color.parseColor("#EF476F"))
+                  powerBtn.setTextColor(Color.WHITE)
+                  statusText.text = "Status: ON (Listening)\n'Baat suno' bol kar command dein"
+              }
+
+              private fun stopAssistant() {
+                  stopService(Intent(this, AssistantService::class.java))
+                  isRunning = false
+                  powerBtn.text = "TURN ON"
+                  powerBtn.setBackgroundColor(Color.parseColor("#00B4D8"))
+                  powerBtn.setTextColor(Color.BLACK)
+                  statusText.text = "Status: OFF\nDobara start karne ke liye TURN ON dabayein"
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
                   if (requestCode == 200) checkPermissionsAndStart()
               }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  tts?.shutdown()
+              }
           }
           EOF
 
-          cat << 'EOF' > app/src/main/kotlin/com/example/myaiapp/BootReceiver.kt
-          package com.example.myaiapp
+          cat << 'EOF' > app/src/main/kotlin/com/example/jarvis/BootReceiver.kt
+          package com.example.jarvis
 
           import android.content.BroadcastReceiver
           import android.content.Context
@@ -218,8 +352,8 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > app/src/main/kotlin/com/example/myaiapp/AssistantService.kt
-          package com.example.myaiapp
+          cat << 'EOF' > app/src/main/kotlin/com/example/jarvis/AssistantService.kt
+          package com.example.jarvis
 
           import android.app.Notification
           import android.app.NotificationChannel
@@ -264,23 +398,23 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "my_ai_service_channel"
+                  val channelId = "jarvis_service_channel"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "My AI Background Service", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "Jarvis Background Service", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       Notification.Builder(this, channelId)
-                          .setContentTitle("My AI App Active")
-                          .setContentText("'Salam' ya 'Hello Friend' bolein")
-                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setContentTitle("Jarvis Active")
+                          .setContentText("'Baat suno' bol kar baat karein")
+                          .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   } else {
                       @Suppress("DEPRECATION")
                       Notification.Builder(this)
-                          .setContentTitle("My AI App Active")
-                          .setContentText("'Salam' ya 'Hello Friend' bolein")
-                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setContentTitle("Jarvis Active")
+                          .setContentText("'Baat suno' bol kar baat karein")
+                          .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   }
                   startForeground(1, notification)
@@ -296,10 +430,10 @@ jobs:
                           override fun onRmsChanged(rmsdB: Float) {}
                           override fun onBufferReceived(buffer: ByteArray?) {}
                           override fun onEndOfSpeech() {}
-                          override fun onError(error: Int) { scheduleRestart(1000) }
+                          override fun onError(error: Int) { scheduleRestart(900) }
                           override fun onResults(results: Bundle?) {
                               val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
-                              if (spoken.isNotEmpty()) processSpeech(spoken) else scheduleRestart(500)
+                              if (spoken.isNotEmpty()) processSpeech(spoken) else scheduleRestart(450)
                           }
                           override fun onPartialResults(partialResults: Bundle?) {}
                           override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -316,7 +450,7 @@ jobs:
                           }
                           speechRecognizer?.startListening(intent)
                       } catch (_: Exception) {
-                          scheduleRestart(1500)
+                          scheduleRestart(1400)
                       }
                   }
               }
@@ -328,12 +462,24 @@ jobs:
 
               private fun processSpeech(text: String) {
                   val lower = text.lowercase(Locale.ROOT)
-                  val wokeUp = lower.contains("salam") || lower.contains("assalam") || lower.contains("hello friend")
+                  val wokeUp = lower.contains("baat suno") ||
+                      lower.contains("sunao") ||
+                      lower.contains("jarvis") ||
+                      lower.contains("salam") ||
+                      lower.contains("hello friend")
+
                   if (!isAwake && !wokeUp) {
                       scheduleRestart(400)
                       return
                   }
                   if (wokeUp) isAwake = true
+
+                  // Agar user ne wake word ke sath hi koi command bol di to usay clean kar ke bhejein
+                  val cleanedCommand = text
+                      .replace("baat suno", "", ignoreCase = true)
+                      .replace("jarvis", "", ignoreCase = true)
+                      .trim()
+                      .ifEmpty { text }
 
                   Thread {
                       try {
@@ -345,7 +491,12 @@ jobs:
                               connectTimeout = 15000
                               readTimeout = 15000
                           }
-                          val body = JSONObject().apply { put("userSpeech", text) }
+                          val body = JSONObject().apply {
+                              put("userSpeech", cleanedCommand)
+                              put("rawSpeech", text)
+                              put("style", "casual_friendly_short")
+                              put("systemInstruction", "Reply in simple, natural, friendly Roman Urdu or simple English like Siri or Gemini. Keep it clear and helpful. If user asks to open an app or website, return intent open_app and app_url.")
+                          }
                           OutputStreamWriter(conn.outputStream).use { it.write(body.toString()); it.flush() }
                           val code = conn.responseCode
                           val reader = BufferedReader(InputStreamReader(if (code in 200..299) conn.inputStream else conn.errorStream))
@@ -354,7 +505,7 @@ jobs:
                           conn.disconnect()
 
                           val json = JSONObject(responseStr)
-                          val reply = json.optString("reply", "Ji batayein.")
+                          val reply = json.optString("reply", "Ji sun raha hoon, bolen kya karna hai?")
                           val intentType = json.optString("intent", "chat")
                           val appUrl = json.optString("app_url", "")
 
@@ -369,7 +520,9 @@ jobs:
                               }
                           }
                       } catch (_: Exception) {
-                          handler.post { speak("Server se rabta nahi ho saka.") }
+                          handler.post {
+                              speak("Abhi server se rabta nahi ho pa raha, thori der baad try karein.")
+                          }
                       }
                   }.start()
               }
@@ -395,6 +548,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: My-AI-App-APK
+          name: Jarvis-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
