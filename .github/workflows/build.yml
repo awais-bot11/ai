@@ -103,8 +103,8 @@ jobs:
               applicationId = "com.example.jarvis"
               minSdk = 24
               targetSdk = 34
-              versionCode = 6
-              versionName = "6.0"
+              versionCode = 7
+              versionName = "7.0"
             }
 
             compileOptions {
@@ -219,7 +219,7 @@ jobs:
                   }
 
                   statusText = TextView(this).apply {
-                      text = "Status: OFF\nPehli baar 'Baat suno' bolein, phir direct baat karein"
+                      text = "Status: OFF\n'Baat suno' bolen, phir 1 command dein"
                       textSize = 17f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -252,7 +252,7 @@ jobs:
                       ).apply { bottomMargin = 22 }
                       setOnClickListener {
                           if (ttsReady) {
-                              tts?.speak("Haan bilkul, main Jarvis hoon. Pehli baar baat suno bolein, us ke baad direct bolen.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
+                              tts?.speak("Haan bilkul, main Jarvis hoon. Baat suno bolein aur 1 command dein.", TextToSpeech.QUEUE_FLUSH, null, "test_id")
                           }
                       }
                   }
@@ -314,7 +314,7 @@ jobs:
                   powerBtn.text = "TURN OFF"
                   powerBtn.setBackgroundColor(Color.parseColor("#EF476F"))
                   powerBtn.setTextColor(Color.WHITE)
-                  statusText.text = "Status: ON\nPehli baar 'Baat suno' bolein, phir direct command dein"
+                  statusText.text = "Status: ON\n'Baat suno' bolen -> command dein -> khud band ho jayega"
               }
 
               private fun stopAssistant() {
@@ -391,7 +391,8 @@ jobs:
               private var tts: TextToSpeech? = null
               private var ttsReady = false
               private var isSpeaking = false
-              private var isAwake = false
+              private var isAwaitingSingleCommand = false
+              private var isBusyRequest = false
               private val handler = Handler(Looper.getMainLooper())
 
               override fun onCreate() {
@@ -409,24 +410,34 @@ jobs:
                       tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                           override fun onStart(utteranceId: String?) {
                               isSpeaking = true
-                              handler.post {
-                                  try { speechRecognizer?.stopListening() } catch (_: Exception) {}
-                              }
+                              stopRecognizerSafely()
                           }
 
                           override fun onDone(utteranceId: String?) {
                               isSpeaking = false
-                              scheduleRestart(600)
+                              if (utteranceId == "wake_prompt") {
+                                  // Wake word sun kar ab sirf 1 command ke liye mic open karein
+                                  handler.postDelayed({ startSingleCommandListen() }, 250)
+                              } else {
+                                  // Command ka reply bolne ke baad mic band / sleep mode mein rakhein
+                                  isAwaitingSingleCommand = false
+                                  stopRecognizerSafely()
+                              }
                           }
 
                           @Deprecated("Deprecated in Java")
                           override fun onError(utteranceId: String?) {
                               isSpeaking = false
-                              scheduleRestart(800)
+                              if (utteranceId == "wake_prompt") {
+                                  handler.postDelayed({ startSingleCommandListen() }, 300)
+                              } else {
+                                  isAwaitingSingleCommand = false
+                                  stopRecognizerSafely()
+                              }
                           }
                       })
                       ttsReady = true
-                      startListening()
+                      startWakeListen()
                   }
               }
 
@@ -438,15 +449,15 @@ jobs:
                   }
                   val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       Notification.Builder(this, channelId)
-                          .setContentTitle("Jarvis Active")
-                          .setContentText("Pehli baar 'Baat suno', phir direct baat karein")
+                          .setContentTitle("Jarvis Standby")
+                          .setContentText("'Baat suno' bol kar command dein")
                           .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   } else {
                       @Suppress("DEPRECATION")
                       Notification.Builder(this)
-                          .setContentTitle("Jarvis Active")
-                          .setContentText("Pehli baar 'Baat suno', phir direct baat karein")
+                          .setContentTitle("Jarvis Standby")
+                          .setContentText("'Baat suno' bol kar command dein")
                           .setSmallIcon(R.drawable.ic_jarvis_logo)
                           .build()
                   }
@@ -463,40 +474,123 @@ jobs:
                           override fun onRmsChanged(rmsdB: Float) {}
                           override fun onBufferReceived(buffer: ByteArray?) {}
                           override fun onEndOfSpeech() {}
+
                           override fun onError(error: Int) {
-                              if (!isSpeaking) scheduleRestart(900)
+                              if (isSpeaking || isBusyRequest) return
+                              if (isAwaitingSingleCommand) {
+                                  // Agar command sunte waqt khamoshi ya no-match aaye to 1 bar jaldi retry ya sleep
+                                  isAwaitingSingleCommand = false
+                                  stopRecognizerSafely()
+                                  handler.postDelayed({ startWakeListen() }, 500)
+                              } else {
+                                  handler.postDelayed({ startWakeListen() }, 1200)
+                              }
                           }
+
                           override fun onResults(results: Bundle?) {
-                              if (isSpeaking) return
-                              val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
-                              if (spoken.isNotEmpty()) processSpeech(spoken) else scheduleRestart(500)
+                              if (isSpeaking || isBusyRequest) return
+                              val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                              val spoken = matches?.firstOrNull()?.trim() ?: ""
+
+                              if (!isAwaitingSingleCommand) {
+                                  handleWakeDetection(spoken)
+                              } else {
+                                  // Command sun li gayi -> ab is command ke baad mic band rahega
+                                  isAwaitingSingleCommand = false
+                                  stopRecognizerSafely()
+                                  if (spoken.isNotEmpty()) {
+                                      processCommand(spoken)
+                                  } else {
+                                      speakAndSleep("Koi command sunai nahi di, dobara 'Baat suno' bolein.")
+                                  }
+                              }
                           }
+
                           override fun onPartialResults(partialResults: Bundle?) {}
                           override fun onEvent(eventType: Int, params: Bundle?) {}
                       })
                   }
               }
 
-              private fun startListening() {
-                  if (isSpeaking) return
+              private fun stopRecognizerSafely() {
+                  handler.post {
+                      try {
+                          speechRecognizer?.cancel()
+                      } catch (_: Exception) {}
+                  }
+              }
+
+              private fun startWakeListen() {
+                  if (isSpeaking || isBusyRequest) return
+                  isAwaitingSingleCommand = false
                   handler.post {
                       try {
                           val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                               putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                               putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-                              putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                              putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                              putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                              putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                           }
+                          speechRecognizer?.cancel()
                           speechRecognizer?.startListening(intent)
                       } catch (_: Exception) {
-                          scheduleRestart(1400)
+                          handler.postDelayed({ startWakeListen() }, 1500)
                       }
                   }
               }
 
-              private fun scheduleRestart(delayMs: Long) {
-                  if (isSpeaking) return
-                  handler.removeCallbacksAndMessages(null)
-                  handler.postDelayed({ startListening() }, delayMs)
+              private fun startSingleCommandListen() {
+                  if (isSpeaking || isBusyRequest) return
+                  isAwaitingSingleCommand = true
+                  handler.post {
+                      try {
+                          val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                              putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                              putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                              putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                              putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                              putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+                          }
+                          speechRecognizer?.cancel()
+                          speechRecognizer?.startListening(intent)
+                      } catch (_: Exception) {
+                          isAwaitingSingleCommand = false
+                          startWakeListen()
+                      }
+                  }
+              }
+
+              private fun handleWakeDetection(spoken: String) {
+                  val lower = spoken.lowercase(Locale.ROOT).trim()
+                  val wokeUp = lower.contains("baat suno") ||
+                      lower.contains("sunao") ||
+                      lower.contains("jarvis") ||
+                      lower.contains("salam") ||
+                      lower.contains("assalam") ||
+                      lower.contains("hello friend")
+
+                  if (!wokeUp) {
+                      handler.postDelayed({ startWakeListen() }, 600)
+                      return
+                  }
+
+                  // Agar user ne "baat suno" ke sath hi koi command bol di ho to turant 1 command process karein
+                  val inlineCmd = spoken
+                      .replace("baat suno", "", ignoreCase = true)
+                      .replace("jarvis", "", ignoreCase = true)
+                      .replace("sunao", "", ignoreCase = true)
+                      .trim()
+
+                  if (inlineCmd.length >= 2 &&
+                      lower != "baat suno" && lower != "jarvis" && lower != "sunao" &&
+                      lower != "salam" && lower != "hello friend") {
+                      stopRecognizerSafely()
+                      processCommand(inlineCmd)
+                  } else {
+                      stopRecognizerSafely()
+                      speakWithId("Haan bolen.", "wake_prompt")
+                  }
               }
 
               private fun extractAppQuery(target: String, commandText: String): String {
@@ -581,45 +675,8 @@ jobs:
                   }
               }
 
-              private fun processSpeech(text: String) {
-                  val lower = text.lowercase(Locale.ROOT).trim()
-                  val isWakeWord = lower.contains("baat suno") ||
-                      lower.contains("sunao") ||
-                      lower.contains("jarvis") ||
-                      lower.contains("salam") ||
-                      lower.contains("assalam") ||
-                      lower.contains("hello friend")
-
-                  val wantsSleep = lower == "so jao" || lower == "bas karo" || lower == "band ho jao" || lower == "sleep"
-
-                  if (!isAwake && !isWakeWord) {
-                      scheduleRestart(450)
-                      return
-                  }
-
-                  if (wantsSleep) {
-                      isAwake = false
-                      handler.post {
-                          speak("Theek hai, jab zaroorat ho to 'Baat suno' bol dena.")
-                      }
-                      return
-                  }
-
-                  isAwake = true
-
-                  val cleanedCommand = text
-                      .replace("baat suno", "", ignoreCase = true)
-                      .replace("jarvis", "", ignoreCase = true)
-                      .trim()
-                      .ifEmpty { text }
-
-                  if (isWakeWord && (lower == "baat suno" || lower == "jarvis" || lower == "sunao" || lower == "salam" || lower == "hello friend")) {
-                      handler.post {
-                          speak("Haan bolen, kya karna hai?")
-                      }
-                      return
-                  }
-
+              private fun processCommand(text: String) {
+                  isBusyRequest = true
                   Thread {
                       try {
                           val url = URL(railwayUrl)
@@ -627,14 +684,14 @@ jobs:
                               requestMethod = "POST"
                               setRequestProperty("Content-Type", "application/json")
                               doOutput = true
-                              connectTimeout = 15000
-                              readTimeout = 15000
+                              connectTimeout = 12000
+                              readTimeout = 12000
                           }
                           val body = JSONObject().apply {
-                              put("userSpeech", cleanedCommand)
+                              put("userSpeech", text)
                               put("rawSpeech", text)
                               put("style", "casual_friendly_short")
-                              put("systemInstruction", "You are Jarvis, a smart, friendly voice assistant like Siri or Gemini. Understand casual, indirect, or varied phrasing in Roman Urdu or simple English (e.g., if user wants to open an app or do something that requires an app like YouTube, WhatsApp, Camera, Maps, etc., set intent to 'open_app' and put the app name in 'app_target'). Keep replies natural, short, and varied.")
+                              put("systemInstruction", "You are Jarvis, a fast, smart, friendly voice assistant like Siri or Gemini. Reply in simple Roman Urdu or simple English. Keep it natural and concise. If the user wants to open an app or do something needing an app, set intent to 'open_app' and put the app name in 'app_target'.")
                           }
                           OutputStreamWriter(conn.outputStream).use { it.write(body.toString()); it.flush() }
                           val code = conn.responseCode
@@ -646,7 +703,7 @@ jobs:
                           val json = JSONObject(responseStr)
                           val rawReply = json.optString("reply", "").trim()
                           val safeReply = if (rawReply.isEmpty() || rawReply.contains("mushkil ho rahi hai", ignoreCase = true)) {
-                              "Haan sun raha hoon, simple words mein batao kya karna hai?"
+                              "Theek hai, main sun liya. Batao aage kya karna hai?"
                           } else {
                               rawReply
                           }
@@ -655,32 +712,45 @@ jobs:
                           val appUrl = json.optString("app_url", "")
 
                           handler.post {
-                              speak(safeReply)
+                              isBusyRequest = false
+                              speakAndSleep(safeReply)
                               if (intentType == "open_app" || appTarget.isNotEmpty() || appUrl.isNotEmpty()) {
-                                  handleOpenCommand(appTarget, cleanedCommand, appUrl)
+                                  handleOpenCommand(appTarget, text, appUrl)
                               }
                           }
                       } catch (_: Exception) {
                           handler.post {
-                              speak("Abhi server se rabta nahi ho pa raha, thori der baad try karein.")
+                              isBusyRequest = false
+                              speakAndSleep("Abhi server se rabta nahi ho pa raha, thori der baad try karein.")
                           }
                       }
                   }.start()
               }
 
-              private fun speak(text: String) {
+              private fun speakWithId(text: String, utteranceId: String) {
                   if (!ttsReady || tts == null) {
-                      scheduleRestart(1000)
+                      if (utteranceId == "wake_prompt") {
+                          startSingleCommandListen()
+                      }
                       return
                   }
                   isSpeaking = true
-                  handler.post {
-                      try { speechRecognizer?.stopListening() } catch (_: Exception) {}
-                  }
+                  stopRecognizerSafely()
                   val params = Bundle().apply {
-                      putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "jarvis_reply")
+                      putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
                   }
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "jarvis_reply")
+                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+              }
+
+              private fun speakAndSleep(text: String) {
+                  isAwaitingSingleCommand = false
+                  speakWithId(text, "done_sleep")
+                  // Agar kisi device par onDone callback na chale to safety ke liye wake listener dobara active kar dein
+                  handler.postDelayed({
+                      if (!isSpeaking && !isBusyRequest && !isAwaitingSingleCommand) {
+                          startWakeListen()
+                      }
+                  }, 4500)
               }
 
               override fun onDestroy() {
@@ -701,3 +771,4 @@ jobs:
         with:
           name: Jarvis-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          
